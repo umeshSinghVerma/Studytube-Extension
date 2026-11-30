@@ -12,13 +12,20 @@ import type { FilterType } from "./components/filter-dropdown"
 import { AllNotesView } from "./components/all-notes-view"
 import { VideoNotesView } from "./components/video-notes-view"
 // import { PlaylistView } from "./components/playlist-view"
+import { HybridChat } from "./components/hybrid-chat"
 import { LoadingSpinner } from "./components/loading-skeleton"
 import { useVideos, useAllNotes } from "./hooks/use-api"
 import { getAllData, getCurrentVideoId, isYoutube } from "./lib/utils"
-// import { useUser } from "@civic/auth-web3/react"
-import { UserButton } from "./components/civic-auth/user-button"
-import { useCivicUser } from "./hooks/civic-auth-context"
-import { supabase } from "../supabase/config"
+import { UserButton } from "./components/google-auth/user-button"
+import { useGoogleUser } from "./hooks/google-auth-context"
+import { syncNotes } from "../lib/dbBackend"
+import { compressImageDataUrl, dataUrlSize } from "../lib/imageCompress"
+import { sharedNoteId, sharedVideoId } from "../lib/notesData"
+import {
+  getAutoSyncStatus,
+  subscribeToAutoSyncStatus,
+  type AutoSyncStatus,
+} from "../lib/autoSync"
 
 function StudyTubeExtension() {
   const [isOnYouTube, setIsOnYouTube] = useState(false)
@@ -30,8 +37,15 @@ function StudyTubeExtension() {
   const [error, setError] = useState("");
   const [notesSyncing, setNotesSyncing] = useState(false);
   const [success, setSuccess] = useState<string | null>(null);
+  // Live mirror of the background service worker's autosync status.
+  // The SW is what actually drives per-note autosync; this just surfaces
+  // what's happening so the user can see "synced 3s ago" / "retrying…".
+  const [autoSync, setAutoSync] = useState<AutoSyncStatus>({
+    phase: "idle",
+    lastSyncedAt: null,
+  });
 
-  const user = useCivicUser();
+  const user = useGoogleUser();
 
   // API hooks for global data
   const { videos } = useVideos()
@@ -65,6 +79,15 @@ function StudyTubeExtension() {
 
   }, [])
 
+  // Keep the autosync status display in sync with whatever the background
+  // service worker is doing. One-time snapshot on mount + live subscription
+  // via chrome.storage.onChanged for subsequent updates.
+  useEffect(() => {
+    getAutoSyncStatus().then(setAutoSync);
+    const unsubscribe = subscribeToAutoSyncStatus(setAutoSync);
+    return () => unsubscribe();
+  }, []);
+
   const handleFilterChange = (filter: FilterType, videoId?: string) => {
     setCurrentFilter(filter)
     setSelectedVideoId(videoId)
@@ -75,15 +98,6 @@ function StudyTubeExtension() {
   }
 
 
-  async function getStableId(input: string): Promise<string> {
-    const encoder = new TextEncoder();
-    const data = encoder.encode(input);
-    const hashBuffer = await crypto.subtle.digest("SHA-256", data);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    const hashHex = hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
-    return hashHex.slice(0, 16); // Use first 16 characters for brevity
-  }
-
   async function handleSync() {
     if (!user) {
       setError("Please sign in first");
@@ -91,6 +105,10 @@ function StudyTubeExtension() {
     }
 
     const id = user.email;
+    if (!id) {
+      setError("Your Google account has no email address on it. Sign out and back in.");
+      return;
+    }
     const allData = await getAllData();
 
     try {
@@ -98,38 +116,59 @@ function StudyTubeExtension() {
       setError("");
       setSuccess(null);
 
-      // ✅ 1. Hash + attach user ID to each video
-      const videosWithUser = await Promise.all(
-        allData.videos.map(async (video) => ({
-          ...video,
-          id: await getStableId(id + video.title + video.channel + video.duration),
-          user_id: id,
-        }))
-      );
+      // ✅ 1. Attach shared doc ID + user email to each video.
+      // Uses the same `sharedVideoId` scheme Android writes under so
+      // the two surfaces always land on the same /videos/{docId}.
+      const videosWithUser = allData.videos.map((video) => ({
+        ...video,
+        id: sharedVideoId(id, video.id),
+        user_id: id,
+      }));
 
-      const { error: videoError } = await supabase
-        .from("videos")
-        .upsert(videosWithUser, { onConflict: "id" });
-
-      if (videoError) throw videoError;
-
-      // ✅ 2. Hash + attach user ID to each note
+      // ✅ 2. Hash + attach user ID + COMPRESS the screenshot data URL.
+      // Firestore caps each document at 1MB; uncompressed 1080p screenshots
+      // can be 500KB+ each, so we always re-encode to a smaller size first.
+      // This happens in parallel across all notes for speed.
+      let bytesBefore = 0;
+      let bytesAfter = 0;
       const notesWithUser = await Promise.all(
-        allData.notes.map(async (note) => ({
-          ...note,
-          id: await getStableId(id + note.videoId + note.timestamp + note.description),
-          user_id: id,
-        }))
+        allData.notes.map(async (note) => {
+          const originalImage = typeof note.image === "string" ? note.image : "";
+          const compressedImage = originalImage
+            ? await compressImageDataUrl(originalImage)
+            : originalImage;
+          bytesBefore += dataUrlSize(originalImage);
+          bytesAfter += dataUrlSize(compressedImage);
+          return {
+            ...note,
+            image: compressedImage,
+            // Shared doc ID — same as Android's FirestoreSync.sharedDocId.
+            // A capture at 02:35 ends up on the same /notes/{docId} no
+            // matter which surface made it, so re-syncs merge.
+            id: sharedNoteId(id, note.videoId, note.timestampSeconds),
+            user_id: id,
+          };
+        })
+      );
+      const kbBefore = Math.round(bytesBefore / 1024);
+      const kbAfter = Math.round(bytesAfter / 1024);
+      console.info(
+        `[sync] compressed screenshots ${kbBefore}KB → ${kbAfter}KB (${
+          kbBefore > 0 ? Math.round((1 - bytesAfter / bytesBefore) * 100) : 0
+        }% saved)`
       );
 
-      const { error: noteError } = await supabase
-        .from("notes")
-        .upsert(notesWithUser, { onConflict: "id" });
+      // ✅ 3. Push both collections to whichever backend is active
+      //       (set via VITE_DB_BACKEND; defaults to firebase).
+      const { backend, videosWritten, notesWritten } = await syncNotes({
+        videos: videosWithUser,
+        notes: notesWithUser,
+      });
 
-      if (noteError) throw noteError;
-
-      // ✅ Done
-      setSuccess("✅ Sync successful!");
+      setSuccess(
+        `✅ Synced ${videosWritten} videos + ${notesWritten} notes to ${backend}` +
+          (bytesBefore > 0 ? ` · images ${kbBefore}KB → ${kbAfter}KB` : "")
+      );
       setTimeout(() => setSuccess(null), 3000);
     } catch (error: any) {
       console.error("Sync error:", error);
@@ -244,7 +283,13 @@ function StudyTubeExtension() {
         <div className="flex items-center gap-1 flex-shrink-0">
           <Button size="sm" variant="outline" className="h-7 px-2 text-xs"
             onClick={() => {
-              const url = `https://studytube-beta.vercel.app/dashboard/learn?v=${encodeURIComponent(selectedVideoId ?? "123")}`;
+              // Base URL for the companion StudyTube web app. Overridable
+              // via VITE_WEBSITE_URL at build time so forks / dev builds can
+              // point at their own deployment or `http://localhost:3000`.
+              const baseUrl =
+                (import.meta as { env?: Record<string, string | undefined> })
+                  .env?.VITE_WEBSITE_URL || "https://studytube-beta.vercel.app";
+              const url = `${baseUrl.replace(/\/$/, "")}/dashboard/learn?v=${encodeURIComponent(selectedVideoId ?? "123")}`;
               chrome.tabs.create({ url });
             }}
           >
@@ -272,6 +317,13 @@ function StudyTubeExtension() {
               >
                 <BookOpen className="w-4 h-4 mb-1" />
                 <span className="text-[10px]">All</span>
+              </TabsTrigger>
+              <TabsTrigger
+                value="ai"
+                className="w-full h-12 flex flex-col items-center justify-center text-xs data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-700 dark:data-[state=active]:bg-emerald-900/30 dark:data-[state=active]:text-emerald-400 hover:bg-muted"
+              >
+                <Sparkles className="w-4 h-4 mb-1" />
+                <span className="text-[10px]">AI</span>
               </TabsTrigger>
               {/* <TabsTrigger
                 value="playlist"
@@ -312,6 +364,10 @@ function StudyTubeExtension() {
 
             <TabsContent value="all" className="flex-1 p-4 m-0 overflow-hidden">
               <AllNotesView searchQuery={searchQuery} />
+            </TabsContent>
+
+            <TabsContent value="ai" className="flex-1 p-4 m-0 overflow-hidden">
+              <HybridChat videoId={selectedVideoId} />
             </TabsContent>
 
             {/* <TabsContent value="playlist" className="flex-1 p-4 m-0 overflow-hidden">
@@ -383,8 +439,11 @@ function StudyTubeExtension() {
                                 <span className="font-medium">{notes.length}</span> notes compiled
                               </div>
                             </div>
-                            <Button onClick={handleSync} className="mt-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-7">
-                              {notesSyncing ? "Syncing" : "Sync Notes"}
+                            <div className="mt-3 text-[11px] text-muted-foreground">
+                              <AutoSyncPill status={autoSync} />
+                            </div>
+                            <Button onClick={handleSync} className="mt-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-7">
+                              {notesSyncing ? "Syncing" : "Sync Now"}
                             </Button>
                             {error && <div className="text-red-700 text-sm">* {error}</div>}
                             {success && <div className="text-green-700 text-sm mt-2">{success}</div>}
@@ -409,4 +468,57 @@ export default function Popup() {
       <StudyTubeExtension />
     </ThemeProvider>
   )
+}
+
+/**
+ * Compact one-line pill rendering the live background autosync status.
+ * Mirrors what's in chrome.storage.session, updated via the subscription
+ * installed in the parent component's useEffect.
+ */
+function AutoSyncPill({ status }: { status: AutoSyncStatus }) {
+  if (status.phase === "idle") {
+    return <span>Autosync ready · take a note on any video</span>
+  }
+  if (status.phase === "syncing") {
+    return (
+      <span className="inline-flex items-center gap-1 text-sky-600 dark:text-sky-400">
+        <span className="w-1.5 h-1.5 rounded-full bg-sky-500 animate-pulse" />
+        Syncing to Firestore…
+      </span>
+    )
+  }
+  if (status.phase === "synced") {
+    return (
+      <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+        Synced {status.notesWritten} notes · {formatAgo(status.lastSyncedAt)}
+      </span>
+    )
+  }
+  // error
+  const until = Math.max(0, status.nextAttemptAt - Date.now())
+  return (
+    <span
+      className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400"
+      title={status.message}
+    >
+      <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+      Sync queued · retrying in {formatDuration(until)}
+    </span>
+  )
+}
+
+/** "3s ago", "5m ago", "2h ago" */
+function formatAgo(timestamp: number): string {
+  const diff = Math.max(0, Date.now() - timestamp)
+  if (diff < 60_000) return `${Math.round(diff / 1000)}s ago`
+  if (diff < 3_600_000) return `${Math.round(diff / 60_000)}m ago`
+  return `${Math.round(diff / 3_600_000)}h ago`
+}
+
+/** "30s", "2m", "1h" */
+function formatDuration(ms: number): string {
+  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))}s`
+  if (ms < 3_600_000) return `${Math.round(ms / 60_000)}m`
+  return `${Math.round(ms / 3_600_000)}h`
 }

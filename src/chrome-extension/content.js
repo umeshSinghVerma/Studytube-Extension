@@ -1,4 +1,83 @@
+// ---------------------------------------------------------------------------
+// Extension-context liveness guard
+// ---------------------------------------------------------------------------
+// When the user clicks "Reload" in chrome://extensions, or Chrome updates the
+// extension, the service worker + bundle on disk get a fresh identity. Any
+// content script already injected into a YouTube tab keeps its DOM references
+// and timers, but its `chrome.*` bridge is severed — calling `chrome.storage`
+// then throws "Extension context invalidated."
+//
+// We detect the severed bridge in two ways:
+//   1. `chrome.runtime?.id` becomes undefined.
+//   2. A no-op port we open at startup receives `onDisconnect` the moment
+//      the SW is torn down (instant signal, doesn't wait for next chrome.*
+//      call).
+// On detection we tear down: clear the polling interval, remove the
+// screenshot button, remove the keydown listener. The page is left clean
+// and the (now-stale) script no longer throws on every heartbeat.
+// ---------------------------------------------------------------------------
+
+/** True iff our connection to the extension host is still alive. */
+function isExtensionContextValid() {
+    try {
+        return Boolean(chrome?.runtime?.id);
+    } catch {
+        return false;
+    }
+}
+
+/** Keeps any `chrome.*` call from throwing after the SW has been torn down. */
+function safeChromeCall(fn, fallback) {
+    if (!isExtensionContextValid()) return fallback;
+    try {
+        return fn();
+    } catch (e) {
+        if (String(e?.message || e).includes("Extension context invalidated")) {
+            handleContextInvalidated();
+            return fallback;
+        }
+        throw e;
+    }
+}
+
+let __studytubeContextDead = false;
+function handleContextInvalidated() {
+    if (__studytubeContextDead) return;
+    __studytubeContextDead = true;
+    // Silent teardown — the background service worker re-injects a fresh
+    // content.js on install/update (see background.ts → onInstalled),
+    // so the user never actually loses the screenshot button.
+    //
+    // Important: we deliberately DO NOT remove `#screenshot-button` from
+    // the DOM here. If we did, the auto-reinjected script would briefly
+    // observe a missing button, and in the gap between "old tears down"
+    // and "new ticks its watchdog" the UI would flicker. The old button's
+    // click handler is already dead anyway — the fresh script will swap
+    // it out for a live one inside its first `addCaptureButton()` call,
+    // which replaces any existing element with the same id.
+    try { clearInterval(interval); } catch {}
+    try { document.removeEventListener("keydown", handleKeyDown); } catch {}
+    try { document.getElementById("drawing-section")?.remove(); } catch {}
+    try { document.getElementById("soltoast")?.remove(); } catch {}
+}
+
+// Open a liveness port to the SW. When the extension is reloaded Chrome
+// fires `onDisconnect` on this port *immediately*, giving us an instant
+// teardown signal rather than waiting for the next chrome.* call.
+try {
+    const livenessPort = chrome.runtime.connect({ name: "studytube-content-liveness" });
+    livenessPort.onDisconnect.addListener(() => handleContextInvalidated());
+} catch {
+    // If connect() throws right now the context is already dead — mark it.
+    handleContextInvalidated();
+}
+
 async function saveImage(videoId, imgUrl, imgText, ytLink, timestamp, videoHeading,channelName,videoDuration) {
+    if (!isExtensionContextValid()) {
+        handleContextInvalidated();
+        alert("StudyTube was reloaded. Please refresh this YouTube tab before capturing more notes.");
+        return;
+    }
     const data = await chrome.storage.local.get(["userData"]);
     const previousData = data.userData;
     const updatedAt = JSON.stringify(new Date());
@@ -35,7 +114,8 @@ async function saveImage(videoId, imgUrl, imgText, ytLink, timestamp, videoHeadi
                 drawingSection.remove();
             }
         }).catch((e) => {
-            console.log("error in updating userData", e)
+            console.log("error in updating userData", e);
+            if (String(e?.message || e).includes("Extension context invalidated")) handleContextInvalidated();
         })
     } else {
         chrome.storage.local.set({
@@ -54,7 +134,8 @@ async function saveImage(videoId, imgUrl, imgText, ytLink, timestamp, videoHeadi
                 document.body.removeChild(drawingSection);
             }
         }).catch((e) => {
-            console.log("error in updating userData", e)
+            console.log("error in updating userData", e);
+            if (String(e?.message || e).includes("Extension context invalidated")) handleContextInvalidated();
         })
     }
 }
@@ -451,12 +532,29 @@ function addFunctionalities() {
     document.addEventListener('keydown', handleKeyDown);
 }
 
+// Fire once immediately — don't make the user wait up to 1s for the first
+// setInterval tick after a tab load or a background re-injection.
+if (isExtensionContextValid()) {
+    // Force-replace any stale button from a previous (dead) script instance
+    // so the click handler is live. `addCaptureButton` already removes an
+    // existing #screenshot-button before creating a new one, so this is safe
+    // to call even when a button is already present.
+    addFunctionalities();
+}
+
+// Keep a lightweight watchdog running forever. Two things can invalidate the
+// button at runtime: (1) YouTube re-renders the right-controls on SPA
+// navigation (watch→watch, watch→home→watch, etc.) and drops our injected
+// element; (2) the user resizes the player. Polling once a second catches
+// both without a MutationObserver and costs essentially nothing.
 const interval = setInterval(() => {
-    console.log('I am running on clicked');
-    let captureButton = document.getElementById('screenshot-button');
-    if (!captureButton) {
+    // Stop the moment the extension is reloaded — otherwise we spam the
+    // console with "Extension context invalidated" every second.
+    if (!isExtensionContextValid()) {
+        handleContextInvalidated();
+        return;
+    }
+    if (!document.getElementById('screenshot-button')) {
         addFunctionalities();
-    } else {
-        clearInterval(interval);
     }
 }, 1000)

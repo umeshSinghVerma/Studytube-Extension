@@ -1,0 +1,49 @@
+rules_version = '2';
+
+// Firestore security rules for StudyTube.
+//
+// Schema (flat collections, mirrors the old Supabase tables):
+//   /notes/{noteId}  : { id, user_id, videoId, timestamp, timestampSeconds, image, description, createdAt }
+//   /videos/{videoId}: { id, user_id, title, channel, duration, ... }
+//
+// Ownership: every document carries a `user_id` field equal to the owner's
+// Google email. A request is authorized when the signed-in Firebase user's
+// email claim matches that field.
+//
+// Hackathon notes:
+//   - App Check debug tokens are accepted per hackathon rules (see appCheck.ts).
+//   - Anonymous sign-in is allowed project-wide for AI Logic calls, but it
+//     has no email claim — so anon users cannot read or write notes/videos.
+//     The extension's "Sync Notes" flow requires Google sign-in, so this is
+//     the intended behavior.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /notes/{noteId} {
+      allow read: if isOwner(resource.data.user_id);
+      allow create: if isOwner(request.resource.data.user_id);
+      allow update: if isOwner(resource.data.user_id)
+                    && isOwner(request.resource.data.user_id);
+      allow delete: if isOwner(resource.data.user_id);
+    }
+
+    match /videos/{videoId} {
+      allow read: if isOwner(resource.data.user_id);
+      allow create: if isOwner(request.resource.data.user_id);
+      allow update: if isOwner(resource.data.user_id)
+                    && isOwner(request.resource.data.user_id);
+      allow delete: if isOwner(resource.data.user_id);
+    }
+
+    // Default deny for anything else.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+
+function isOwner(userId) {
+  return request.auth != null
+    && request.auth.token.email != null
+    && request.auth.token.email == userId;
+}

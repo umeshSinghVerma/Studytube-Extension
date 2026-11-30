@@ -7,10 +7,19 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Dependencies
 node_modules
+
+# Build outputs — the extension is reproducible from source via
+# `npm run build`, so these are never checked in.
 dist
 dist-ssr
+dist.zip
+dist/*.zip
 *.local
+
+# TypeScript incremental build cache (regenerated per build).
+*.tsbuildinfo
 
 # Editor directories and files
 .vscode/*
@@ -22,4 +31,34 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# ─────────────────────────────────────────────────────────────
+# SECRETS — never commit anything matching these patterns
+# ─────────────────────────────────────────────────────────────
+# Local environment files (Vite inlines any VITE_* from here at build time).
 .env
+.env.*
+!.env.example
+
+# Firebase CLI credentials + emulator state.
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
+firestore-debug.log
+ui-debug.log
+
+# Service-account JSONs — these ARE secrets and must never be committed.
+# (The project has no reason to ship any, but if one is ever added by
+# mistake these globs catch the most common filenames.)
+*serviceAccount*.json
+*adminsdk*.json
+google-services.json
+GoogleService-Info.plist
+
+# Private keys / certs.
+*.pem
+*.key
+*.p12
+*.pfx
+*.cer
+*.crt

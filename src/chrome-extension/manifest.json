@@ -1,15 +1,33 @@
 {
   "manifest_version": 3,
-  "version": "2.1",
+  "version": "2.4",
   "name": "StudyTube",
   "permissions": [
     "activeTab",
     "storage",
     "unlimitedStorage",
-    "identity"
+    "identity",
+    "alarms",
+    "tabs",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://*.googleapis.com/*",
+    "https://*.firebaseio.com/*",
+    "https://*.firebaseapp.com/*",
+    "https://firebase.googleapis.com/*",
+    "https://firebaseinstallations.googleapis.com/*",
+    "https://firebaseappcheck.googleapis.com/*",
+    "https://firestore.googleapis.com/*",
+    "https://identitytoolkit.googleapis.com/*",
+    "https://securetoken.googleapis.com/*",
+    "https://generativelanguage.googleapis.com/*",
+    "https://firebasevertexai.googleapis.com/*",
+    "https://*.youtube.com/*",
+    "https://youtube.com/*"
   ],
   "content_security_policy": {
-    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' data: blob: https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://*.youtube.com https://youtube.com;"
   },
   "description": "Quickly Make video notes and convert into pdf",
   "icons": {
@@ -20,16 +38,9 @@
     "default_title": "StudyTube",
     "default_popup": "popup.html"
   },
-  "oauth2": {
-    "client_id": "8d2ee20a-b1f7-4bc2-89a9-2648289e05bb",
-    "scopes": [
-      "openid",
-      "profile",
-      "email"
-    ]
-  },
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "type": "module"
   },
   "content_scripts": [
     {
@@ -42,6 +53,17 @@
       "css": [
         "contentcss.css"
       ]
+    },
+    {
+      "matches": [
+        "https://studytube-beta.vercel.app/*",
+        "http://localhost:3000/*",
+        "http://127.0.0.1:3000/*"
+      ],
+      "js": [
+        "website-bridge.js"
+      ],
+      "run_at": "document_start"
     }
   ]
 }
