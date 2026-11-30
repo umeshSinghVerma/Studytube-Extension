@@ -24,9 +24,9 @@ follow you across devices.
 
 | Surface | What it does | Repo |
 |---|---|---|
-| 🌐 **Web app** | Full-screen study mode: side-by-side player + notes + AI chat + PDF export | [`Studytube`](../Studytube) |
-| 🧩 **Chrome extension** (this repo) | Quick capture button inside YouTube, floating note panel, on-device Gemini Nano chat | `./Studytube-Extension` |
-| 📱 **Android app** | Share a video from any app → watch + capture + hybrid AI chat → export PDF | [`StudyTube-App`](../StudyTube-App) |
+| 🌐 **Web app** | Full-screen study mode: side-by-side player + notes + AI chat + PDF export | [Live demo](https://studytube-beta.vercel.app) · [Source](https://github.com/umeshSinghVerma/Studytube) |
+| 🧩 **Chrome extension** (this repo) | Quick capture button inside YouTube, floating note panel, on-device Gemini Nano chat | [Install from Chrome Web Store](https://chromewebstore.google.com/detail/studytube/ahfimhcgkfkejfldhgcbainonpmngnph) |
+| 📱 **Android app** | Share a video from any app → watch + capture + hybrid AI chat → export PDF | [Source](https://github.com/umeshSinghVerma/StudyTube-Testing-App) |
 
 ---
 
@@ -95,56 +95,6 @@ which routes between:
 **Why this matters**: on Chrome 128+ with hardware support, your AI
 answers never leave your browser. On everything else, the cloud fallback
 is seamless — the user never sees an error, just a different badge.
-
----
-
-## 📺 Demo
-
-> 💡 **Recording placeholder** — drop your GIF/screenshot asset URLs
-> below to replace the placeholders. GitHub converts dropped MP4s/GIFs
-> into attachment URLs when you paste them into the issue tracker.
-
-### Snapshot button inside YouTube
-
-<table>
-  <tr>
-    <td align="center">
-      <img src="https://via.placeholder.com/700x400?text=StudyTube+snapshot+button+on+YouTube+player" width="100%"/>
-      <br/><em>One-click capture — current frame + timestamp, all in one shot.</em>
-    </td>
-  </tr>
-</table>
-
-### Popup: notes panel + hybrid-AI chat
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="https://via.placeholder.com/500x600?text=Popup+notes+panel" width="100%"/>
-      <br/><em>All your captures, timestamped, with inline notes.</em>
-    </td>
-    <td align="center" width="50%">
-      <img src="https://via.placeholder.com/500x600?text=Hybrid+AI+chat+with+%40note1" width="100%"/>
-      <br/><em>Chat grounded in your notes — badge shows on-device or cloud.</em>
-    </td>
-  </tr>
-</table>
-
-### PDF export
-
-<table>
-  <tr>
-    <td align="center">
-      <img src="https://via.placeholder.com/700x400?text=PDF+study+guide+export" width="100%"/>
-      <br/><em>Cover + contents + one page per snapshot + spaced-rep review sheet.</em>
-    </td>
-  </tr>
-</table>
-
-### 🎥 Full walkthrough video
-
-> **TODO**: Drop a 60–90s screen recording here — link to Loom / YouTube /
-> GitHub video attachment.
 
 ---
 
@@ -353,7 +303,7 @@ src/chrome-extension/
 
 ## 🎬 For hackathon judges
 
-See the shared demo guide: **[`../Studytube/DEMO.md`](../Studytube/DEMO.md)**
+See the shared demo guide: **[DEMO.md in the web app repo](https://github.com/umeshSinghVerma/Studytube/blob/main/DEMO.md)**
 — contains the pitch, 2-minute demo script, judging talking points, and
 recording checklist.
 
@@ -370,8 +320,8 @@ licensing to be determined.
 
 **Built with ❤️ for students who learn from YouTube.**
 
-[🌐 Web app](../Studytube) ·
-[📱 Android app](../StudyTube-App) ·
-[🧩 Chrome Web Store](https://chrome.google.com/webstore)
+[🌐 Live demo](https://studytube-beta.vercel.app) ·
+[📱 Android app](https://github.com/umeshSinghVerma/StudyTube-Testing-App) ·
+[🧩 Chrome Web Store](https://chromewebstore.google.com/detail/studytube/ahfimhcgkfkejfldhgcbainonpmngnph)
 
 </div>
